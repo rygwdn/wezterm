@@ -1,5 +1,14 @@
 name: Sync Fork with Upstream
 
+# IMPORTANT: To sync workflow files from upstream, you need to:
+# 1. Create a Personal Access Token (PAT) with 'repo' and 'workflow' scopes
+#    at https://github.com/settings/tokens
+# 2. Add it as a repository secret named 'PAT_TOKEN'
+#    at https://github.com/<username>/wezterm/settings/secrets/actions
+#
+# Without PAT_TOKEN, the workflow will fall back to GITHUB_TOKEN which cannot
+# push changes to workflow files (.github/workflows/*.yml) for security reasons.
+
 on:
   schedule:
     # Run daily at 2 AM UTC
@@ -11,13 +20,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      workflows: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Fetch full history for rebasing
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Configure Git
         run: |
