@@ -1,0 +1,58 @@
+name: Sync Fork with Upstream
+
+on:
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch: # Allow manual triggering
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Fetch full history for rebasing
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote
+        run: |
+          git remote add upstream https://github.com/wez/wezterm.git || true
+          git remote -v
+
+      - name: Fetch upstream
+        run: |
+          git fetch upstream main
+          git fetch origin main
+
+      - name: Check for changes
+        id: check
+        run: |
+          # Check if upstream has new commits
+          UPSTREAM_HEAD=$(git rev-parse upstream/main)
+          ORIGIN_HEAD=$(git rev-parse origin/main)
+
+          if [ "$UPSTREAM_HEAD" = "$ORIGIN_HEAD" ]; then
+            echo "No new changes from upstream"
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          else
+            echo "New changes detected from upstream"
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Rebase onto upstream
+        if: steps.check.outputs.has_changes == 'true'
+        run: |
+          git checkout main
+          git rebase upstream/main
+
+      - name: Push changes
+        if: steps.check.outputs.has_changes == 'true'
+        run: |
+          git push origin main --force-with-lease
