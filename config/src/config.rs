@@ -506,6 +506,10 @@ pub struct Config {
     #[dynamic(default)]
     pub hide_tab_bar_if_only_one_tab: bool,
 
+    /// Configuration for the sidebar panel
+    #[dynamic(default)]
+    pub sidebar: SidebarConfig,
+
     #[dynamic(default)]
     pub enable_scroll_bar: bool,
 
@@ -1992,6 +1996,42 @@ pub enum WindowCloseConfirmation {
     NeverPrompt,
     // TODO: something smart where we see whether the
     // running programs are stateful
+}
+
+/// Position of the sidebar panel
+#[derive(Debug, FromDynamic, ToDynamic, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SidebarPosition {
+    #[default]
+    Left,
+    Right,
+}
+
+fn default_sidebar_width() -> usize {
+    30
+}
+
+/// Configuration for the sidebar panel
+#[derive(Debug, FromDynamic, ToDynamic, Clone, Copy)]
+pub struct SidebarConfig {
+    /// Whether to show the sidebar panel. Default: false
+    #[dynamic(default)]
+    pub enabled: bool,
+    /// Which side of the window to show the sidebar on. Default: Left
+    #[dynamic(default)]
+    pub position: SidebarPosition,
+    /// Width of the sidebar in cells. Default: 30
+    #[dynamic(default = "default_sidebar_width")]
+    pub width: usize,
+}
+
+impl Default for SidebarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: SidebarPosition::Left,
+            width: default_sidebar_width(),
+        }
+    }
 }
 
 struct PathPossibility {

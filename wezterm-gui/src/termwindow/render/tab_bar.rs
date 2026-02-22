@@ -1,7 +1,9 @@
 use crate::quad::TripleLayerQuadAllocator;
+use crate::sidebar::SidebarState;
 use crate::termwindow::render::RenderScreenLineParams;
+use crate::termwindow::{UIItem, UIItemType};
 use crate::utilsprites::RenderMetrics;
-use config::ConfigHandle;
+use config::{ConfigHandle, SidebarPosition};
 use mux::renderable::RenderableDimensions;
 use wezterm_term::color::ColorAttribute;
 use window::color::LinearRgba;
@@ -115,5 +117,137 @@ impl crate::TermWindow {
 
     pub fn tab_bar_pixel_height(&self) -> anyhow::Result<f32> {
         Self::tab_bar_pixel_height_impl(&self.config, &self.fonts, &self.render_metrics)
+    }
+
+    pub fn paint_sidebar(
+        &mut self,
+        layers: &mut TripleLayerQuadAllocator,
+        sidebar: &SidebarState,
+    ) -> anyhow::Result<()> {
+        if !self.config.sidebar.enabled {
+            return Ok(());
+        }
+
+        let sidebar_pixel_width = self.sidebar_pixel_width();
+        let cell_height = self.render_metrics.cell_size.height as f32;
+        let border = self.get_os_border();
+
+        let tab_bar_height = if self.show_tab_bar {
+            self.tab_bar_pixel_height().unwrap_or(0.)
+        } else {
+            0.
+        };
+        let sidebar_top = if self.config.tab_bar_at_bottom {
+            border.top.get() as f32
+        } else {
+            border.top.get() as f32 + tab_bar_height
+        };
+        let sidebar_bottom_margin = if self.config.tab_bar_at_bottom {
+            tab_bar_height
+        } else {
+            0.
+        };
+
+        let (sidebar_x, pixel_width) = match self.config.sidebar.position {
+            SidebarPosition::Left => (border.left.get() as f32, sidebar_pixel_width),
+            SidebarPosition::Right => (
+                self.dimensions.pixel_width as f32
+                    - sidebar_pixel_width
+                    - border.right.get() as f32,
+                sidebar_pixel_width,
+            ),
+        };
+
+        let palette = self.palette().clone();
+        let window_is_transparent =
+            !self.window_background.is_empty() || self.config.window_background_opacity != 1.0;
+        let gl_state = self.render_state.as_ref().unwrap();
+        let white_space = gl_state.util_sprites.white_space.texture_coords();
+        let filled_box = gl_state.util_sprites.filled_box.texture_coords();
+        let default_bg = palette
+            .resolve_bg(ColorAttribute::Default)
+            .to_linear()
+            .mul_alpha(if window_is_transparent {
+                0.
+            } else {
+                self.config.text_background_opacity
+            });
+
+        // Draw sidebar background
+        self.filled_rectangle(
+            layers,
+            0,
+            euclid::rect(
+                sidebar_x,
+                sidebar_top,
+                pixel_width,
+                self.dimensions.pixel_height as f32
+                    - sidebar_top
+                    - border.bottom.get() as f32
+                    - sidebar_bottom_margin,
+            ),
+            default_bg,
+        )?;
+
+        // Render each row
+        for (idx, line) in sidebar.rows.iter().enumerate() {
+            let top_pixel_y = sidebar_top + (idx as f32 * cell_height);
+
+            // Register as a UI item for hit testing (carry row index for click dispatch)
+            self.ui_items.push(UIItem {
+                x: sidebar_x as usize,
+                y: top_pixel_y as usize,
+                width: pixel_width as usize,
+                height: cell_height as usize,
+                item_type: UIItemType::Sidebar(idx),
+            });
+
+            self.render_screen_line(
+                RenderScreenLineParams {
+                    top_pixel_y,
+                    left_pixel_x: sidebar_x,
+                    pixel_width,
+                    stable_line_idx: None,
+                    line,
+                    selection: 0..0,
+                    cursor: &Default::default(),
+                    palette: &palette,
+                    dims: &RenderableDimensions {
+                        cols: self.config.sidebar.width,
+                        physical_top: 0,
+                        scrollback_rows: 0,
+                        scrollback_top: 0,
+                        viewport_rows: 1,
+                        dpi: self.terminal_size.dpi,
+                        pixel_height: self.render_metrics.cell_size.height as usize,
+                        pixel_width: pixel_width as usize,
+                        reverse_video: false,
+                    },
+                    config: &self.config,
+                    cursor_border_color: LinearRgba::default(),
+                    foreground: palette.foreground.to_linear(),
+                    pane: None,
+                    is_active: true,
+                    selection_fg: LinearRgba::default(),
+                    selection_bg: LinearRgba::default(),
+                    cursor_fg: LinearRgba::default(),
+                    cursor_bg: LinearRgba::default(),
+                    cursor_is_default_color: true,
+                    white_space,
+                    filled_box,
+                    window_is_transparent,
+                    default_bg,
+                    style: None,
+                    font: None,
+                    use_pixel_positioning: self.config.experimental_pixel_positioning,
+                    render_metrics: self.render_metrics,
+                    shape_key: None,
+                    password_input: false,
+                },
+                layers,
+            )?;
+        }
+
+        Ok(())
     }
 }

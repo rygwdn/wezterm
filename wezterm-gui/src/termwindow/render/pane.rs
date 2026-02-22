@@ -77,6 +77,18 @@ impl crate::TermWindow {
         let border = self.get_os_border();
         let top_pixel_y = top_bar_height + padding_top + border.top.get() as f32;
 
+        let (left_bar_width, right_bar_width) = {
+            use config::SidebarPosition;
+            if self.config.sidebar.enabled {
+                match self.config.sidebar.position {
+                    SidebarPosition::Left => (self.sidebar_pixel_width(), 0.),
+                    SidebarPosition::Right => (0., self.sidebar_pixel_width()),
+                }
+            } else {
+                (0., 0.)
+            }
+        };
+
         let cursor = pos.pane.get_cursor_position();
         if pos.is_active {
             self.prev_cursor.update(&cursor);
@@ -111,12 +123,12 @@ impl crate::TermWindow {
             // We want to fill out to the edges of the splits
             let (x, width_delta) = if pos.left == 0 {
                 (
-                    0.,
+                    left_bar_width,
                     padding_left + border.left.get() as f32 + (cell_width / 2.0),
                 )
             } else {
                 (
-                    padding_left + border.left.get() as f32 - (cell_width / 2.0)
+                    left_bar_width + padding_left + border.left.get() as f32 - (cell_width / 2.0)
                         + (pos.left as f32 * cell_width),
                     cell_width,
                 )
@@ -136,9 +148,10 @@ impl crate::TermWindow {
             euclid::rect(
                 x,
                 y,
-                // Go all the way to the right edge if we're right-most
+                // Go all the way to the right edge if we're right-most,
+                // but stop before any right sidebar.
                 if pos.left + pos.width >= self.terminal_size.cols as usize {
-                    self.dimensions.pixel_width as f32 - x
+                    self.dimensions.pixel_width as f32 - x - right_bar_width
                 } else {
                     (pos.width as f32 * cell_width) + width_delta
                 },
@@ -337,7 +350,8 @@ impl crate::TermWindow {
                 error: Option<anyhow::Error>,
             }
 
-            let left_pixel_x = padding_left
+            let left_pixel_x = left_bar_width
+                + padding_left
                 + border.left.get() as f32
                 + (pos.left as f32 * self.render_metrics.cell_size.width as f32);
 

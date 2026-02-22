@@ -394,6 +394,22 @@ impl crate::TermWindow {
         (padding_left + left_gap, padding_top + top_gap)
     }
 
+    pub fn sidebar_pixel_width(&self) -> f32 {
+        if self.config.sidebar.enabled {
+            const MIN_TERMINAL_COLS: usize = 10;
+            let cell_w = self.render_metrics.cell_size.width as usize;
+            let max_sidebar_px = self
+                .dimensions
+                .pixel_width
+                .saturating_sub(MIN_TERMINAL_COLS * cell_w);
+            let requested =
+                self.config.sidebar.width as f32 * self.render_metrics.cell_size.width as f32;
+            requested.min(max_sidebar_px as f32).max(0.)
+        } else {
+            0.
+        }
+    }
+
     fn resolve_lock_glyph(
         &self,
         style: &TextStyle,

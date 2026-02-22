@@ -169,6 +169,8 @@ impl super::TermWindow {
             0.
         };
 
+        let sidebar_pixel_width = self.sidebar_pixel_width() as usize;
+
         let border = self.get_os_border();
 
         let (size, dims, ri_calc) = if let Some(cell_dims) = scale_changed_cells {
@@ -208,7 +210,8 @@ impl super::TermWindow {
 
             let pixel_width = (cols * self.render_metrics.cell_size.width as usize)
                 + (padding_left + padding_right)
-                + (border.left + border.right).get() as usize;
+                + (border.left + border.right).get() as usize
+                + sidebar_pixel_width;
 
             let dims = Dimensions {
                 pixel_width: pixel_width as usize,
@@ -225,6 +228,7 @@ impl super::TermWindow {
                 padding_bottom: padding_bottom,
                 border: border,
                 tab_bar_height: tab_bar_height as usize,
+                sidebar_width: sidebar_pixel_width,
             };
 
             (size, dims, ri_calc)
@@ -249,7 +253,8 @@ impl super::TermWindow {
 
             let avail_width = dimensions.pixel_width.saturating_sub(
                 (padding_left + padding_right) as usize
-                    + (border.left + border.right).get() as usize,
+                    + (border.left + border.right).get() as usize
+                    + sidebar_pixel_width,
             );
             let avail_height = dimensions
                 .pixel_height
@@ -283,6 +288,7 @@ impl super::TermWindow {
                 padding_bottom: padding_bottom,
                 border: border,
                 tab_bar_height: tab_bar_height as usize,
+                sidebar_width: sidebar_pixel_width,
             };
 
             (size, *dimensions, ri_calc)

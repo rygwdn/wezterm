@@ -1,5 +1,6 @@
 //! GuiWin represents a Gui TermWindow (as opposed to a Mux window) in lua code
 use super::luaerr;
+use crate::sidebar::{parse_lua_sidebar_row, SidebarState};
 use crate::termwindow::TermWindowNotif;
 use crate::TermWindow;
 use config::keyassignment::{ClipboardCopyDestination, KeyAssignment};
@@ -333,6 +334,39 @@ impl UserData for GuiWin {
                 let result = rx.recv().await.map_err(mlua::Error::external)?;
 
                 Ok(result)
+            },
+        );
+        methods.add_method(
+            "set_sidebar_content",
+            |lua, this, rows: mlua::Value| {
+                let rows_table = match rows {
+                    mlua::Value::Table(t) => t,
+                    mlua::Value::Nil => {
+                        // nil clears the sidebar
+                        this.window
+                            .notify(TermWindowNotif::SetSidebarContent(SidebarState::default()));
+                        return Ok(());
+                    }
+                    _ => return Err(mlua::Error::external("set_sidebar_content expects a table")),
+                };
+                let mut lua_rows = vec![];
+                for val in rows_table.sequence_values::<mlua::Value>() {
+                    let val = val?;
+                    lua_rows.push(parse_lua_sidebar_row(lua, val)?);
+                }
+                this.window
+                    .notify(TermWindowNotif::Apply(Box::new(move |term_window| {
+                        let cell_height =
+                            term_window.render_metrics.cell_size.height as usize;
+                        let new_sidebar = SidebarState::build(lua_rows, cell_height);
+                        if new_sidebar.rows != term_window.sidebar.rows {
+                            term_window.sidebar = new_sidebar;
+                            if let Some(window) = term_window.window.as_ref() {
+                                window.invalidate();
+                            }
+                        }
+                    })));
+                Ok(())
             },
         );
     }

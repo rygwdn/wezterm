@@ -269,6 +269,13 @@ impl crate::TermWindow {
             self.paint_tab_bar(&mut layers).context("paint_tab_bar")?;
         }
 
+        if self.config.sidebar.enabled {
+            let sidebar = std::mem::take(&mut self.sidebar);
+            self.paint_sidebar(&mut layers, &sidebar)
+                .context("paint_sidebar")?;
+            self.sidebar = sidebar;
+        }
+
         self.paint_window_borders(&mut layers)
             .context("paint_window_borders")?;
         drop(layers);

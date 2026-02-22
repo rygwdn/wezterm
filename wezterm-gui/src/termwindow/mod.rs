@@ -14,6 +14,7 @@ use crate::scripting::guiwin::GuiWin;
 use crate::scrollbar::*;
 use crate::selection::Selection;
 use crate::shapecache::*;
+use crate::sidebar::SidebarState;
 use crate::tabbar::{TabBarItem, TabBarState};
 use crate::termwindow::background::{
     load_background_image, reload_background_image, LoadedBackgroundLayer,
@@ -149,6 +150,7 @@ pub enum TermWindowNotif {
         width: usize,
         height: usize,
     },
+    SetSidebarContent(SidebarState),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +161,7 @@ pub enum UIItemType {
     ScrollThumb,
     BelowScrollThumb,
     Split(PositionedSplit),
+    Sidebar(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +394,7 @@ pub struct TermWindow {
     show_scroll_bar: bool,
     tab_bar: TabBarState,
     fancy_tab_bar: Option<box_model::ComputedElement>,
+    pub sidebar: SidebarState,
     pub right_status: String,
     pub left_status: String,
     last_ui_item: Option<UIItem>,
@@ -712,6 +716,7 @@ impl TermWindow {
             show_scroll_bar: config.enable_scroll_bar,
             tab_bar: TabBarState::default(),
             fancy_tab_bar: None,
+            sidebar: SidebarState::default(),
             right_status: String::new(),
             left_status: String::new(),
             last_mouse_coords: (0, -1),
@@ -869,6 +874,12 @@ impl TermWindow {
                         padding_bottom: padding_bottom,
                         border: border,
                         tab_bar_height: tab_bar_height,
+                        sidebar_width: if config.sidebar.enabled {
+                            config.sidebar.width
+                                * myself.render_metrics.cell_size.width as usize
+                        } else {
+                            0
+                        },
                     }
                     .into(),
                 );
@@ -1352,6 +1363,12 @@ impl TermWindow {
             }
             TermWindowNotif::SetInnerSize { width, height } => {
                 self.set_inner_size(window, width, height);
+            }
+            TermWindowNotif::SetSidebarContent(new_sidebar) => {
+                if new_sidebar.rows != self.sidebar.rows {
+                    self.sidebar = new_sidebar;
+                    window.invalidate();
+                }
             }
         }
 

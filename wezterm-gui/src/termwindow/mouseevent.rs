@@ -43,7 +43,8 @@ impl super::TermWindow {
             | UIItemType::AboveScrollThumb
             | UIItemType::BelowScrollThumb
             | UIItemType::ScrollThumb
-            | UIItemType::Split(_) => {}
+            | UIItemType::Split(_)
+            | UIItemType::Sidebar(_) => {}
         }
     }
 
@@ -54,7 +55,8 @@ impl super::TermWindow {
             | UIItemType::AboveScrollThumb
             | UIItemType::BelowScrollThumb
             | UIItemType::ScrollThumb
-            | UIItemType::Split(_) => {}
+            | UIItemType::Split(_)
+            | UIItemType::Sidebar(_) => {}
         }
     }
 
@@ -382,6 +384,9 @@ impl super::TermWindow {
             UIItemType::CloseTab(idx) => {
                 self.mouse_event_close_tab(idx, event, context);
             }
+            UIItemType::Sidebar(row_idx) => {
+                self.mouse_event_sidebar(row_idx, event, context);
+            }
         }
     }
 
@@ -399,6 +404,66 @@ impl super::TermWindow {
             _ => {}
         }
         context.set_cursor(Some(MouseCursor::Arrow));
+    }
+
+    fn mouse_event_sidebar(
+        &mut self,
+        row_idx: usize,
+        event: MouseEvent,
+        context: &dyn WindowOps,
+    ) {
+        context.set_cursor(Some(MouseCursor::Arrow));
+        match event.kind {
+            WMEK::Press(MousePress::Left) => {
+                // Clone what we need from the row before borrowing self mutably
+                let row_info = self.sidebar.row_map.get(row_idx).cloned();
+                if let Some(row) = row_info {
+                    if let Some(action) = row.on_click {
+                        // on_click has highest priority
+                        let pane = self.get_active_pane_or_overlay();
+                        if let Some(pane) = pane {
+                            self.perform_key_assignment(&pane, &action).ok();
+                        }
+                    } else if let Some(pane_id) = row.pane_id {
+                        // pane_id: activate the pane's tab then focus the pane
+                        let mux = Mux::get();
+                        // Find the tab index and pane index within that tab
+                        let tab_and_pane_idx = mux
+                            .get_window(self.mux_window_id)
+                            .and_then(|window| {
+                                for (tab_idx, tab) in window.iter().enumerate() {
+                                    let panes = tab.iter_panes();
+                                    if let Some(pos) = panes.iter().find(|p| p.pane.pane_id() == pane_id) {
+                                        return Some((tab_idx, pos.index));
+                                    }
+                                }
+                                None
+                            });
+                        drop(mux);
+                        if let Some((tab_idx, pane_idx)) = tab_and_pane_idx {
+                            self.activate_tab(tab_idx as isize).ok();
+                            let mux = Mux::get();
+                            if let Some(tab) = mux.get_active_tab_for_window(self.mux_window_id) {
+                                tab.set_active_idx(pane_idx);
+                            }
+                        }
+                    } else if let Some(tab_id) = row.tab_id {
+                        // tab_id: activate the tab
+                        let tab_idx = {
+                            let mux = Mux::get();
+                            mux.get_window(self.mux_window_id)
+                                .and_then(|window| {
+                                    window.iter().position(|t| t.tab_id() == tab_id)
+                                })
+                        };
+                        if let Some(idx) = tab_idx {
+                            self.activate_tab(idx as isize).ok();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn do_new_tab_button_click(&mut self, button: MousePress) {

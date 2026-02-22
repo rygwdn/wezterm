@@ -23,10 +23,24 @@ impl crate::TermWindow {
             0.
         } + border.top.get() as f32;
 
+        let first_col_offset = {
+            use config::SidebarPosition;
+            if self.config.sidebar.enabled
+                && self.config.sidebar.position == SidebarPosition::Left
+            {
+                self.sidebar_pixel_width()
+            } else {
+                0.
+            }
+        };
+
         let (padding_left, padding_top) = self.padding_left_top();
 
         let pos_y = split.top as f32 * cell_height + first_row_offset + padding_top;
-        let pos_x = split.left as f32 * cell_width + padding_left + border.left.get() as f32;
+        let pos_x = first_col_offset
+            + split.left as f32 * cell_width
+            + padding_left
+            + border.left.get() as f32;
 
         if split.direction == SplitDirection::Horizontal {
             self.filled_rectangle(
@@ -41,7 +55,8 @@ impl crate::TermWindow {
                 foreground,
             )?;
             self.ui_items.push(UIItem {
-                x: border.left.get() as usize
+                x: first_col_offset as usize
+                    + border.left.get() as usize
                     + padding_left as usize
                     + (split.left * cell_width as usize),
                 width: cell_width as usize,
@@ -64,7 +79,8 @@ impl crate::TermWindow {
                 foreground,
             )?;
             self.ui_items.push(UIItem {
-                x: border.left.get() as usize
+                x: first_col_offset as usize
+                    + border.left.get() as usize
                     + padding_left as usize
                     + (split.left * cell_width as usize),
                 width: split.size * cell_width as usize,
