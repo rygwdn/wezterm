@@ -953,6 +953,84 @@ impl CopyRenderable {
         self.select_to_cursor_pos();
     }
 
+    /// Move backward to the start of the previous whitespace-delimited token (vim `B`).
+    fn move_backward_token(&mut self) {
+        let y = if self.cursor.x == 0 && self.cursor.y > 0 {
+            self.cursor.x = usize::max_value();
+            self.cursor.y.saturating_sub(1)
+        } else {
+            self.cursor.y
+        };
+
+        let (top, lines) = self.delegate.get_lines(y..y + 1);
+        if let Some(line) = lines.get(0) {
+            self.cursor.y = top;
+            if self.cursor.x == usize::max_value() {
+                self.cursor.x = line.len().saturating_sub(1);
+            }
+            let s = line.columns_as_str(0..self.cursor.x.saturating_add(1));
+
+            match token_backward_pos(&s) {
+                Some(pos) => self.cursor.x = pos,
+                None if self.cursor.y > 0 => {
+                    // Entire prefix is whitespace; recurse up
+                    self.cursor.x = usize::max_value();
+                    self.cursor.y -= 1;
+                    return self.move_backward_token();
+                }
+                None => {}
+            }
+        }
+        self.select_to_cursor_pos();
+    }
+
+    /// Move forward to the start of the next whitespace-delimited token (vim `W`).
+    fn move_forward_token(&mut self) {
+        let y = self.cursor.y;
+        let (top, lines) = self.delegate.get_lines(y..y + 1);
+        if let Some(line) = lines.get(0) {
+            self.cursor.y = top;
+            let width = line.len();
+            let s = line.columns_as_str(self.cursor.x..width + 1);
+
+            self.cursor.x += token_forward_advance(&s);
+
+            if self.cursor.x >= width {
+                let dims = self.delegate.get_dimensions();
+                let max_row = dims.scrollback_top + dims.scrollback_rows as isize;
+                if self.cursor.y + 1 < max_row {
+                    self.cursor.y += 1;
+                    return self.move_to_start_of_line_content();
+                }
+            }
+        }
+        self.select_to_cursor_pos();
+    }
+
+    /// Move forward to the end of the current/next whitespace-delimited token (vim `E`).
+    fn move_to_end_of_token(&mut self) {
+        let y = self.cursor.y;
+        let (top, lines) = self.delegate.get_lines(y..y + 1);
+        if let Some(line) = lines.get(0) {
+            self.cursor.y = top;
+            let width = line.len();
+
+            if self.cursor.x >= width.saturating_sub(1) {
+                let dims = self.delegate.get_dimensions();
+                let max_row = dims.scrollback_top + dims.scrollback_rows as isize;
+                if self.cursor.y + 1 < max_row {
+                    self.cursor.y += 1;
+                    self.cursor.x = 0;
+                    return self.move_to_end_of_token();
+                }
+            }
+
+            let s = line.columns_as_str(self.cursor.x..width + 1);
+            self.cursor.x += token_end_advance(&s);
+        }
+        self.select_to_cursor_pos();
+    }
+
     fn move_by_zone(&mut self, mut delta: isize, zone_type: Option<SemanticType>) {
         if delta == 0 {
             return;
@@ -1263,6 +1341,9 @@ impl Pane for CopyOverlay {
                     MoveBackwardWord => render.move_backward_one_word(),
                     MoveForwardWord => render.move_forward_one_word(),
                     MoveForwardWordEnd => render.move_to_end_of_word(),
+                    MoveBackwardToken => render.move_backward_token(),
+                    MoveForwardToken => render.move_forward_token(),
+                    MoveForwardTokenEnd => render.move_to_end_of_token(),
                     MoveRight => render.move_right_single_cell(),
                     MoveLeft => render.move_left_single_cell(),
                     MoveUp => render.move_up_single_row(),
@@ -1621,6 +1702,219 @@ fn is_whitespace_word(word: &str) -> bool {
         c.is_whitespace()
     } else {
         false
+    }
+}
+
+/// Pure scanning helpers for token (whitespace-delimited) movement.
+/// These operate on a string slice and return column deltas, making them
+/// straightforward to unit-test independently of the pane/cursor machinery.
+
+/// Given the text from column 0 up to (and including) the cursor column,
+/// return the column index of the start of the previous (or current) token,
+/// or `None` if the entire string is whitespace (caller should wrap to previous line).
+///
+/// Vim `B` semantics:
+/// - If the cursor is mid-token (not at its first char), land at the start of
+///   that token.
+/// - If the cursor is at the first char of a token (or on whitespace), skip
+///   backward over whitespace then backward over the preceding token.
+fn token_backward_pos(s: &str) -> Option<usize> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut pos = chars.len();
+
+    if pos == 0 {
+        return None;
+    }
+
+    // Determine whether cursor is at the start of a token.
+    // "At start" means current char is non-ws AND previous char is ws (or there is none).
+    let cursor_is_token_start = !chars[pos - 1].is_whitespace()
+        && (pos < 2 || chars[pos - 2].is_whitespace());
+
+    if cursor_is_token_start || chars[pos - 1].is_whitespace() {
+        // At start of token or on whitespace: step back past current char,
+        // skip whitespace, then skip the preceding token to its start.
+        pos = pos.saturating_sub(1);
+        while pos > 0 && chars[pos - 1].is_whitespace() {
+            pos -= 1;
+        }
+        if pos == 0 {
+            return None;
+        }
+        // Skip non-whitespace to reach start of preceding token
+        while pos > 0 && !chars[pos - 1].is_whitespace() {
+            pos -= 1;
+        }
+    } else {
+        // Mid-token: go to start of current token
+        while pos > 0 && !chars[pos - 1].is_whitespace() {
+            pos -= 1;
+        }
+    }
+
+    Some(pos)
+}
+
+/// Given the text from the cursor column to end-of-line, return how many
+/// columns to advance to reach the start of the next token.
+fn token_forward_advance(s: &str) -> usize {
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    let mut advance = 0usize;
+
+    // Skip current non-whitespace run
+    while advance < n && !chars[advance].is_whitespace() {
+        advance += 1;
+    }
+    // Skip whitespace
+    while advance < n && chars[advance].is_whitespace() {
+        advance += 1;
+    }
+    advance
+}
+
+/// Given the text from the cursor column to end-of-line, return how many
+/// columns to advance to reach the last character of the current/next token.
+///
+/// Vim `E` semantics:
+/// - If mid-token (current and next chars are both non-ws), advance to end of this token.
+/// - Otherwise (at last char of token, or on whitespace), skip whitespace then advance to
+///   end of next token.
+fn token_end_advance(s: &str) -> usize {
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    let mut advance = 0usize;
+
+    // Only stay in the current token if we are strictly mid-token
+    // (current char is non-ws AND next char is also non-ws).
+    let mid_token = n >= 2 && !chars[0].is_whitespace() && !chars[1].is_whitespace();
+    if !mid_token {
+        // At last char of token, or on whitespace: skip current non-ws run then whitespace
+        while advance < n && !chars[advance].is_whitespace() {
+            advance += 1;
+        }
+        while advance < n && chars[advance].is_whitespace() {
+            advance += 1;
+        }
+    }
+    // Advance to end of non-whitespace run
+    while advance + 1 < n && !chars[advance + 1].is_whitespace() {
+        advance += 1;
+    }
+    advance
+}
+
+#[cfg(test)]
+mod token_motion_tests {
+    use super::*;
+
+    // --- token_backward_pos ---
+
+    #[test]
+    fn backward_from_middle_of_token() {
+        // "hello world", cursor at 'r' (col 8) → should land at 'w' (col 6)
+        let s = &"hello world"[..9]; // "hello wor"
+        assert_eq!(token_backward_pos(s), Some(6));
+    }
+
+    #[test]
+    fn backward_from_start_of_second_token() {
+        // "hello world", cursor at 'w' (col 6) → should land at 'h' (col 0)
+        let s = &"hello world"[..7]; // "hello w"
+        assert_eq!(token_backward_pos(s), Some(0));
+    }
+
+    #[test]
+    fn backward_from_whitespace_between_tokens() {
+        // "hello  world", cursor in the middle of spaces → land at 'h' (col 0)
+        let s = "hello  "; // trailing spaces, no second token visible yet
+        assert_eq!(token_backward_pos(s), Some(0));
+    }
+
+    #[test]
+    fn backward_at_start_of_line_is_none() {
+        // Cursor at col 0: nothing to go back to
+        let s = "h";
+        assert_eq!(token_backward_pos(s), None);
+    }
+
+    #[test]
+    fn backward_from_all_whitespace_is_none() {
+        // Caller should wrap to previous line
+        let s = "   ";
+        assert_eq!(token_backward_pos(s), None);
+    }
+
+    #[test]
+    fn backward_skips_multiple_spaces() {
+        // "foo   bar", cursor on 'r' (col 8) → land at 'b' (col 6)
+        let s = &"foo   bar"[..9]; // full string
+        assert_eq!(token_backward_pos(s), Some(6));
+    }
+
+    // --- token_forward_advance ---
+
+    #[test]
+    fn forward_from_start_of_first_token() {
+        // "hello world", cursor at 'h' → advance past "hello " to land at 'w' (advance=6)
+        assert_eq!(token_forward_advance("hello world"), 6);
+    }
+
+    #[test]
+    fn forward_from_middle_of_token() {
+        // "llo world", cursor at 'l' → advance past "llo " to 'w' (advance=4)
+        assert_eq!(token_forward_advance("llo world"), 4);
+    }
+
+    #[test]
+    fn forward_from_whitespace() {
+        // " world", cursor on space → advance past " " to 'w' (advance=1)
+        assert_eq!(token_forward_advance(" world"), 1);
+    }
+
+    #[test]
+    fn forward_at_end_of_last_token() {
+        // "hello" with no following content → advance = 5 (past end)
+        assert_eq!(token_forward_advance("hello"), 5);
+    }
+
+    #[test]
+    fn forward_multiple_spaces() {
+        // "foo   bar" → advance 9 chars to 'b' (advance=6)
+        assert_eq!(token_forward_advance("foo   bar"), 6);
+    }
+
+    // --- token_end_advance ---
+
+    #[test]
+    fn end_from_start_of_token() {
+        // "hello world", cursor at 'h' (mid-token) → advance to 'o' at col 4 (advance=4)
+        assert_eq!(token_end_advance("hello world"), 4);
+    }
+
+    #[test]
+    fn end_from_last_char_of_token_jumps_to_next() {
+        // "o world", cursor at last char 'o' → skip space, advance to end of "world" (advance=6)
+        assert_eq!(token_end_advance("o world"), 6);
+    }
+
+    #[test]
+    fn end_from_whitespace_jumps_to_end_of_next() {
+        // " world", cursor on space → skip space, advance to 'd' (advance=5)
+        assert_eq!(token_end_advance(" world"), 5);
+    }
+
+    #[test]
+    fn end_from_single_char_token_then_space() {
+        // "a b", cursor at 'a' (mid-token check: next is space, so not mid-token)
+        // → skip to end of "b" (advance=2)
+        assert_eq!(token_end_advance("a b"), 2);
+    }
+
+    #[test]
+    fn end_no_following_content() {
+        // "hello" — cursor at 'h', advance to 'o' (advance=4)
+        assert_eq!(token_end_advance("hello"), 4);
     }
 }
 
